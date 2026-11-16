@@ -326,7 +326,7 @@ module.exports = (app) => {
     const ts = await db.many(`SELECT t.id, a.nome AS atividade, t.status, t.extra FROM tarefas t JOIN atividades a ON a.id = t.atividade_id AND a.ativo
                                WHERE t.endereco_id = $1 ORDER BY t.extra, a.ordem, a.id`, [id]);
     const fotos = ts.length ? await db.many(
-      `SELECT ev.id, ev.tarefa_id, ev.mime, ev.legenda, ev.tirada_em, ev.criado_em, ev.tamanho, i.texto AS item
+      `SELECT ev.id, ev.tarefa_id, ev.mime, ev.legenda, ev.tirada_em, ev.criado_em, ev.tamanho, i.texto AS item, ev.ajustada_em
          FROM evidencias ev LEFT JOIN checklist_itens i ON i.id = ev.item_id
         WHERE ev.tarefa_id = ANY($1) ORDER BY ev.tarefa_id, ev.item_id NULLS LAST, ev.criado_em`, [ts.map((t) => t.id)]) : [];
     for (const t of ts) t.fotos = fotos.filter((f) => f.tarefa_id === t.id);

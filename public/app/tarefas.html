@@ -123,7 +123,7 @@ async function abrir(id) {
   RP.api(`/tarefas/${id}/checklist`).then((c) => { RP.$('#d-ck', d.el).innerHTML = RP.checklistHtml(c); }).catch(() => { RP.$('#d-ck', d.el).textContent = ''; });
   const ev = await RP.api(`/tarefas/${id}/eventos`);
   RP.api(`/tarefas/${id}/fotos`).then((fs) => {
-    RP.$('#d-fotos', d.el).innerHTML = fs.length ? `<div class="row" style="gap:8px">${fs.map((f) => `<a href="/api/fotos/${f.id}" target="_blank" rel="noopener" title="${RP.esc((f.item || f.legenda || 'Foto') + ' · ' + RP.fmtDataHora(f.tirada_em || f.criado_em))}"><img src="/api/fotos/${f.id}" alt="${RP.esc(f.item || f.legenda || 'Foto')}" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line)" loading="lazy"></a>`).join('')}</div>` : 'Nenhuma foto enviada pelo app ainda.';
+    RP.$('#d-fotos', d.el).innerHTML = fs.length ? `<div class="row" style="gap:8px">${fs.map((f) => `<a href="${RP.foto(f)}" target="_blank" rel="noopener" title="${RP.esc((f.item || f.legenda || 'Foto') + ' · ' + RP.fmtDataHora(f.tirada_em || f.criado_em))}"><img src="${RP.foto(f)}" alt="${RP.esc(f.item || f.legenda || 'Foto')}" style="width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line)" loading="lazy"></a>`).join('')}</div>` : 'Nenhuma foto enviada pelo app ainda.';
   }).catch(() => { RP.$('#d-fotos', d.el).textContent = ''; });
   RP.$('#d-h', d.el).innerHTML = ev.length ? ev.map((x) => `<div style="padding:6px 0;border-bottom:1px solid var(--line)"><b style="color:var(--ink)">${RP.esc(x.usuario || 'Sistema')}</b> · ${RP.fmtDataHora(x.criado_em)}<br>${RP.esc(x.detalhe)}</div>`).join('') : 'Sem movimentações.';
 }

@@ -104,5 +104,7 @@ const RP = (() => {
     const cor = pc >= 100 ? 'var(--ok)' : pc >= 50 ? 'var(--info)' : pc > 0 ? 'var(--warn)' : 'var(--muted)';
     return `<span class="avc" title="${feitas} de ${total} atividades concluídas" style="--c:${cor}"><span class="avb" style="width:${largura}px"><i style="width:${pc}%"></i></span><b>${pc}%</b><small>${feitas}/${total}</small></span>`;
   };
-  return { avanco, checklistHtml, api, esc, $, $$, fmtN, fmtData, fmtDataHora, iniciais, toast, showAlert, busy, drawer, logo, LOGO_SVG };
+  // endereço da foto: muda quando a foto é ajustada (sai do cache do navegador)
+  const foto = (f) => `/api/fotos/${f.id}${f.ajustada_em ? '?v=' + Date.parse(f.ajustada_em) : ''}`;
+  return { foto, avanco, checklistHtml, api, esc, $, $$, fmtN, fmtData, fmtDataHora, iniciais, toast, showAlert, busy, drawer, logo, LOGO_SVG };
 })();

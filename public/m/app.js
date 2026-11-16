@@ -3,7 +3,7 @@
 // e as fotos ficam guardadas até a conexão voltar. A sincronização envia fotos primeiro, depois as ações.
 (() => {
   'use strict';
-  const VERSAO = '1.8.0';
+  const VERSAO = '1.9.0';
   const ST = { a_fazer: 'A fazer', em_andamento: 'Em andamento', aguardando: 'Aguardando', concluida: 'Concluída' };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -189,7 +189,7 @@
           const r = await api('/mobile/fotos', { method: 'POST', body: {
             client_id: m.client_id, tarefa_id: m.tarefa_id, item_id: m.item_id || null, legenda: m.legenda || null,
             mime: reg.blob.type || 'image/jpeg', base64: await blobBase64(reg.blob), lat: m.lat ?? null, lon: m.lon ?? null, tirada_em: new Date(m.ts).toISOString(),
-            altitude: m.altitude ?? null, precisao: m.precisao ?? null, local_texto: m.local_texto || null } });
+            altitude: m.altitude ?? null, precisao: m.precisao ?? null, local_texto: m.local_texto || null, carimbo_nome: typeof m.carimbo_nome === 'boolean' ? m.carimbo_nome : true } });
           await idb.del('fotos', m.client_id);
           fotosPend = fotosPend.filter((x) => x.client_id !== m.client_id);
           const l = B && B.fotos[m.tarefa_id]; const f = l && l.find((x) => x.client_id === m.client_id);
@@ -470,7 +470,7 @@
       if (!urls.has(f.client_id)) { urls.set(f.client_id, ''); idb.get('fotos', f.client_id).then((r) => { if (r) { urls.set(f.client_id, URL.createObjectURL(r.blob)); $$(`img[data-cid="${f.client_id}"]`).forEach((im) => { im.src = urls.get(f.client_id); }); } }); }
       return urls.get(f.client_id) || '';
     }
-    return f.id ? `/api/fotos/${f.id}` : '';
+    return f.id ? `/api/fotos/${f.id}${f.ajustada_em ? '?v=' + Date.parse(f.ajustada_em) : ''}` : '';
   }
   // quem pode apagar: foto ainda no aparelho; ou quem tirou, com a atividade aberta; ou quem pode excluir registros
   const podeApagar = (t, f) => f.local || (B.usuario.perfil === 'admin' || (B.usuario.acoes && B.usuario.acoes.excluir)) || (String(f.usuario_id) === String(B.usuario.id) && t.status !== 'concluida');
@@ -510,7 +510,8 @@
         <div class="sec">Fotos da atividade (${fotos.filter((f) => !f.item_id).length})</div>
         <div class="card pad"><div class="thumbs" style="margin-top:0">${thumbs(fotos.filter((f) => !f.item_id), t)}${botaoCam('')}</div>
           <label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:.88rem;color:var(--muted)"><input type="checkbox" id="gps" ${meta.gps !== false ? 'checked' : ''}> Guardar a localização nas fotos</label>
-          <label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:.88rem;color:var(--muted)"><input type="checkbox" id="carimbo" ${meta.carimbo !== false ? 'checked' : ''}> Carimbar data, hora, endereço e mapa na foto</label></div>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:6px;font-size:.88rem;color:var(--muted)"><input type="checkbox" id="carimbo" ${meta.carimbo !== false ? 'checked' : ''}> Carimbar data, hora, endereço e mapa na foto</label>
+          <label style="display:flex;gap:8px;align-items:center;margin-top:6px;margin-left:26px;font-size:.88rem;color:var(--muted)" ${meta.carimbo === false ? 'hidden' : ''} id="lbNome"><input type="checkbox" id="carimboNome" ${meta.carimboNome === true ? 'checked' : ''}> Incluir o nome do endereço (${esc(t.endereco)}) no carimbo</label></div>
         <div class="sec">Comentário</div>
         <div class="card pad"><textarea class="in" id="coment" style="margin-top:0" placeholder="Ex.: gerente pediu para voltar amanhã às 8h"></textarea>
           <button class="btn block" style="margin-top:8px" id="envComent">Adicionar comentário</button></div>`,
@@ -546,7 +547,8 @@
     $$('img.thumb').forEach((im) => (im.onclick = () => verFoto(im)));
     $$('[data-apaga]').forEach((b) => (b.onclick = (ev) => { ev.stopPropagation(); const [cid, fid] = b.dataset.apaga.split('|'); apagarFoto(t, cid, fid ? +fid : null, () => telaTarefa(id)); }));
     $('#gps').onchange = async (e) => { meta.gps = e.target.checked; await salvarMeta(); };
-    $('#carimbo').onchange = async (e) => { meta.carimbo = e.target.checked; await salvarMeta(); };
+    $('#carimbo').onchange = async (e) => { meta.carimbo = e.target.checked; $('#lbNome').hidden = !e.target.checked; await salvarMeta(); };
+    $('#carimboNome').onchange = async (e) => { meta.carimboNome = e.target.checked; await salvarMeta(); };
     $('#relPdf').onclick = (e) => {
       if (!navigator.onLine) { e.preventDefault(); toast('O relatório precisa de internet para ser gerado.'); return; }
       if (pendentes()) toast('Há itens ainda não enviados: o relatório mostra só o que já chegou ao servidor.');
@@ -787,10 +789,12 @@
       const endAtv = [[t.logradouro, t.bairro].filter(Boolean).join(' - '), `${t.municipio} - ${t.uf}`, t.cep, 'Brasil'].filter(Boolean).join(', ');
       const local = meta.carimbo === false ? null : (pos ? await enderecoDoPonto(pos) : null) || endAtv;
       const mapa = meta.carimbo !== false && pos ? await miniMapa(pos) : null;
-      const blob = await comprimir(bmp, meta.carimbo === false ? null : { quando, local, pos, mapa, unidade: `${t.endereco}${t.codigo ? ' · ' + t.codigo : ''}` });
+      // nome do endereço no carimbo: só se o técnico ligar (padrão: sem o nome)
+      const comNome = meta.carimbo !== false && meta.carimboNome === true;
+      const blob = await comprimir(bmp, meta.carimbo === false ? null : { quando, local, pos, mapa, unidade: comNome ? `${t.endereco}${t.codigo ? ' · ' + t.codigo : ''}` : null });
       const m = { client_id: uuid(), tarefa_id: t.id, item_id: itemId, legenda: itemId ? (B.checklists[t.checklist_id].itens.find((i) => i.id === itemId) || {}).texto : null,
         lat: pos ? pos.lat : null, lon: pos ? pos.lon : null, altitude: pos && pos.altitude != null ? Math.round(pos.altitude * 10) / 10 : null,
-        precisao: pos && pos.precisao != null ? Math.round(pos.precisao * 10) / 10 : null, local_texto: local, ts: quando.getTime(), usuario_id: B.usuario.id };
+        precisao: pos && pos.precisao != null ? Math.round(pos.precisao * 10) / 10 : null, local_texto: local, carimbo_nome: comNome, ts: quando.getTime(), usuario_id: B.usuario.id };
       await idb.put('fotos', { ...m, blob });
       fotosPend.push(m);
       urls.set(m.client_id, URL.createObjectURL(blob));

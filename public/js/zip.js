@@ -72,7 +72,7 @@ const Zip = (() => {
         for (const [k, f] of t.fotos.entries()) {
           progresso(`Baixando fotos: ${fotos + 1} (${d.endereco.nome})`);
           try {
-            const rf = await fetch(`/api/fotos/${f.id}`, { credentials: 'same-origin' });
+            const rf = await fetch(`/api/fotos/${f.id}${f.ajustada_em ? '?v=' + Date.parse(f.ajustada_em) : ''}`, { credentials: 'same-origin' });
             if (!rf.ok) throw new Error();
             const quando = new Date(f.tirada_em || f.criado_em);
             const ext = /png/.test(f.mime) ? 'png' : /webp/.test(f.mime) ? 'webp' : 'jpg';

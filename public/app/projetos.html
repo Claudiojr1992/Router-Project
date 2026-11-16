@@ -206,6 +206,7 @@ function render() {
           ${pessoas.filter((p) => p.ativo).map((p) => `<option value="${p.id}" ${String(p.id) === filtro.resp ? 'selected' : ''}>${RP.esc(p.nome)}</option>`).join('')}</select>
         <span class="spacer"></span><span class="muted">${ends.length} endereço(s)</span>
         ${ends.some((e) => e.tarefas.some((t) => t.fotos)) ? `<button type="button" class="btn sm" id="evall" title="Fotos e relatórios dos endereços filtrados, uma pasta por endereço">${ICO_ZIP} Baixar evidências (.zip)</button>` : ''}
+        ${Shell.pode('projetos', 'editar') && ends.some((e) => e.tarefas.some((t) => t.fotos)) ? '<button type="button" class="btn sm" id="semnome" title="Tira a linha com o nome do endereço do carimbo das fotos já tiradas neste projeto">Tirar nome das fotos</button>' : ''}
       </header>
       <div class="scroll" style="max-height:calc(100vh - 330px)">
         <div class="matrix" style="grid-template-columns:${cols};min-width:${590 + (temExtras ? 200 : 0) + proj.atividades.length * 150}px">
@@ -236,6 +237,7 @@ function render() {
   RP.$$('[data-mon]', S.content).forEach((b) => (b.onclick = () => monitorar(+b.dataset.mon)));
   RP.$$('[data-ev]', S.content).forEach((b) => (b.onclick = () => baixarEvidencias([+b.dataset.ev], b)));
   RP.$$('[data-rc]', S.content).forEach((b) => (b.onclick = () => relatorioCompilado(+b.dataset.rc, b)));
+  RP.$('#semnome')?.addEventListener('click', (ev) => fotosSemNome(proj.contrato.cliente_id, ev.currentTarget));
   RP.$('#evall')?.addEventListener('click', (ev) => {
     const ids = ends.filter((e) => e.tarefas.some((t) => t.fotos)).map((e) => e.id);
     if (!ids.length) return RP.toast('Nenhum endereço com fotos nestes filtros');
@@ -322,6 +324,53 @@ async function relatorioCompilado(eid, botao) {
 }
 
 // Evidências em .zip montado no navegador: uma pasta por endereço e por atividade, com as fotos e o relatório PDF
+// ---------- Tirar o nome do endereço do carimbo das fotos já tiradas ----------
+// A geometria do carimbo é fixa (app do técnico): a linha do nome é a última da caixa, logo acima da margem de baixo.
+// Cada coluna dessa faixa é refeita interpolando o fundo da caixa logo acima e logo abaixo da linha, e a foto é enviada de volta.
+function apagarNomeDoCarimbo(g, W, H) {
+  const u = Math.min(W, H) / 100, m = 2.2 * u, pad = 2.4 * u, fS = 2.6 * u;
+  const ladoMapa = Math.min(25 * u, H * 0.25);
+  const x0 = Math.round(m + pad * 0.5), x1 = Math.round(W - m - ladoMapa - 1.4 * u - pad * 0.3); // até antes do mini mapa (se houver)
+  const yn = H - m - pad - fS * 1.35;           // topo da linha do nome
+  const ya = Math.floor(yn - 0.15 * u), yb = Math.ceil(yn + 0.2 * u + fS * 1.25); // faixa do texto
+  if (x1 <= x0 || ya < 0 || yb >= H) return false;
+  const lin = (y) => g.getImageData(x0, y, x1 - x0, 1).data;
+  const cima = lin(ya - 1), baixo = lin(yb + 1);
+  const h = yb - ya + 1, w = x1 - x0;
+  const img = g.createImageData(w, h);
+  // média de algumas colunas vizinhas, para não carregar ruído da linha de cima/baixo
+  const suave = (arr) => { const out = new Float32Array(arr.length); const r = 3; for (let x = 0; x < w; x++) for (let k = 0; k < 3; k++) { let s = 0, n = 0; for (let d = -r; d <= r; d++) { const xx = x + d; if (xx >= 0 && xx < w) { s += arr[xx * 4 + k]; n++; } } out[x * 4 + k] = s / n; } return out; };
+  const a = suave(cima), b = suave(baixo);
+  for (let y = 0; y < h; y++) { const t = (y + 1) / (h + 1); for (let x = 0; x < w; x++) { const i = x * 4, o = (y * w + x) * 4; for (let k = 0; k < 3; k++) img.data[o + k] = a[i + k] * (1 - t) + b[i + k] * t; img.data[o + 3] = 255; } }
+  g.putImageData(img, x0, ya);
+  return true;
+}
+async function fotosSemNome(cliente, botao) {
+  let lista;
+  try { lista = await RP.api(`/fotos-ajuste/pendentes?cliente=${cliente}`); } catch (e) { return RP.toast(e.message); }
+  if (!lista.length) return RP.toast('Nenhuma foto com o nome do endereço no carimbo neste projeto');
+  if (!confirm(`Tirar o nome do endereço do carimbo de ${lista.length} foto(s) deste projeto?\n\nA data, a hora, o endereço do local, as coordenadas e o mapa continuam. A foto é substituída e não dá para desfazer.`)) return;
+  const txt = botao.textContent; botao.disabled = true;
+  let ok = 0, falha = 0;
+  for (const [i, f] of lista.entries()) {
+    botao.textContent = `Ajustando ${i + 1} de ${lista.length}…`;
+    try {
+      const r = await fetch(`/api/fotos/${f.id}?ajuste=${Date.now()}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) throw new Error();
+      const bmp = await createImageBitmap(await r.blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0);
+      if (!apagarNomeDoCarimbo(g, c.width, c.height)) throw new Error();
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+      const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+      await RP.api(`/fotos/${f.id}/sem-nome`, { method: 'PUT', body: { base64: b64 } });
+      ok++;
+    } catch (_) { falha++; }
+  }
+  botao.disabled = false; botao.textContent = txt;
+  RP.toast(`${ok} foto(s) ajustada(s)${falha ? ` · ${falha} com falha (tente de novo)` : ''}`);
+}
+
 async function baixarEvidencias(ids, botao, tarefa = null) {
   if (baixarEvidencias.rodando) return RP.toast('Já há um download de evidências em andamento');
   baixarEvidencias.rodando = true;
@@ -567,7 +616,7 @@ async function editar(tid) {
   const ev = await RP.api(`/tarefas/${tid}/eventos`);
   RP.api(`/tarefas/${tid}/fotos`).then((fs) => {
     const apaga = (f) => Shell.acao('excluir') || (String(f.usuario_id) === String(user.id) && t.status !== 'concluida');
-    RP.$('#d-fotos', d.el).innerHTML = fs.length ? `<div class="row" style="gap:10px">${fs.map((f) => `<div class="fotow"><a href="/api/fotos/${f.id}" target="_blank" rel="noopener" title="${RP.esc((f.item || f.legenda || 'Foto') + ' · ' + RP.fmtDataHora(f.tirada_em || f.criado_em) + (f.usuario ? ' · ' + f.usuario : ''))}"><img src="/api/fotos/${f.id}" alt="${RP.esc(f.item || f.legenda || 'Foto')}" style="width:84px;height:84px;object-fit:cover;object-position:center bottom;border-radius:8px;border:1px solid var(--line)" loading="lazy"></a>${apaga(f) ? `<button type="button" class="fdel" data-fdel="${f.id}" title="Excluir esta foto" aria-label="Excluir esta foto">${ICO_LIXO}</button>` : ''}</div>`).join('')}</div>` : 'Nenhuma foto enviada pelo app ainda.';
+    RP.$('#d-fotos', d.el).innerHTML = fs.length ? `<div class="row" style="gap:10px">${fs.map((f) => `<div class="fotow"><a href="${RP.foto(f)}" target="_blank" rel="noopener" title="${RP.esc((f.item || f.legenda || 'Foto') + ' · ' + RP.fmtDataHora(f.tirada_em || f.criado_em) + (f.usuario ? ' · ' + f.usuario : ''))}"><img src="${RP.foto(f)}" alt="${RP.esc(f.item || f.legenda || 'Foto')}" style="width:84px;height:84px;object-fit:cover;object-position:center bottom;border-radius:8px;border:1px solid var(--line)" loading="lazy"></a>${apaga(f) ? `<button type="button" class="fdel" data-fdel="${f.id}" title="Excluir esta foto" aria-label="Excluir esta foto">${ICO_LIXO}</button>` : ''}</div>`).join('')}</div>` : 'Nenhuma foto enviada pelo app ainda.';
     RP.$$('[data-fdel]', d.el).forEach((b) => (b.onclick = (ev) => RP.busy(ev.currentTarget, async () => {
       if (!confirm('Excluir esta foto? Ela sai da atividade, do relatório e das evidências. Fica registrado no histórico.')) return;
       try { await RP.api('/fotos/' + b.dataset.fdel, { method: 'DELETE' }); b.closest('.fotow').remove(); t.fotos = Math.max(0, (t.fotos || 1) - 1); render(); RP.toast('Foto excluída'); }

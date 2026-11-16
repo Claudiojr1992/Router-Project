@@ -174,7 +174,7 @@ module.exports = (app) => {
       ckIds.length ? db.many(`SELECT id, nome FROM checklists WHERE id = ANY($1)`, [ckIds]) : [],
       ckIds.length ? db.many(`SELECT id, checklist_id, ordem, texto, tipo_resposta, obrigatorio FROM checklist_itens WHERE checklist_id = ANY($1) ORDER BY ordem, id`, [ckIds]) : [],
       ids.length ? db.many(`SELECT tarefa_id, item_id, valor, ok FROM checklist_respostas WHERE tarefa_id = ANY($1)`, [ids]) : [],
-      ids.length ? db.many(`SELECT id, client_id, tarefa_id, item_id, legenda, criado_em, usuario_id FROM evidencias WHERE tarefa_id = ANY($1) ORDER BY criado_em`, [ids]) : [],
+      ids.length ? db.many(`SELECT id, client_id, tarefa_id, item_id, legenda, criado_em, usuario_id, ajustada_em FROM evidencias WHERE tarefa_id = ANY($1) ORDER BY criado_em`, [ids]) : [],
     ]);
     const checklists = {};
     for (const c of ckRows) checklists[c.id] = { id: c.id, nome: c.nome, itens: itens.filter((i) => i.checklist_id === c.id) };
@@ -268,12 +268,12 @@ module.exports = (app) => {
       }
       const tirada = b.tirada_em && !Number.isNaN(Date.parse(b.tirada_em)) ? new Date(b.tirada_em).toISOString() : null;
       const r = await c.query(
-        `INSERT INTO evidencias (client_id, tarefa_id, item_id, usuario_id, legenda, mime, tamanho, conteudo, lat, lon, tirada_em, altitude, precisao, local_texto)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) ON CONFLICT (client_id) DO NOTHING RETURNING id`,
+        `INSERT INTO evidencias (client_id, tarefa_id, item_id, usuario_id, legenda, mime, tamanho, conteudo, lat, lon, tirada_em, altitude, precisao, local_texto, carimbo_nome)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) ON CONFLICT (client_id) DO NOTHING RETURNING id`,
         [clientId, tarefaId, itemId, req.user.id, v.str(b.legenda, 'a legenda', { max: 300, opcional: true }), mime, buf.length, buf,
           v.num(b.lat, 'Latitude', { min: -90, max: 90, opcional: true }), v.num(b.lon, 'Longitude', { min: -180, max: 180, opcional: true }), tirada,
           v.num(b.altitude, 'Altitude', { min: -500, max: 9000, opcional: true }), v.num(b.precisao, 'Precisão', { min: 0, max: 100000, opcional: true }),
-          v.str(b.local_texto, 'o local', { max: 300, opcional: true })]);
+          v.str(b.local_texto, 'o local', { max: 300, opcional: true }), typeof b.carimbo_nome === 'boolean' ? b.carimbo_nome : null]);
       const id = r.rows.length ? r.rows[0].id : (await c.query(`SELECT id FROM evidencias WHERE client_id = $1`, [clientId])).rows[0].id;
       if (itemId) {
         await c.query(
@@ -288,7 +288,7 @@ module.exports = (app) => {
     const id = v.id(req.params.id);
     await db.tx((c) => tarefaDoUsuario(c, req.user, id));
     return db.many(
-      `SELECT ev.id, ev.item_id, ev.legenda, ev.lat, ev.lon, ev.tirada_em, ev.criado_em, ev.tamanho, ev.usuario_id, u.nome AS usuario, i.texto AS item
+      `SELECT ev.id, ev.item_id, ev.legenda, ev.lat, ev.lon, ev.tirada_em, ev.criado_em, ev.tamanho, ev.usuario_id, u.nome AS usuario, i.texto AS item, ev.ajustada_em
          FROM evidencias ev LEFT JOIN usuarios u ON u.id = ev.usuario_id LEFT JOIN checklist_itens i ON i.id = ev.item_id
         WHERE ev.tarefa_id = $1 ORDER BY ev.criado_em`, [id]);
   });
@@ -331,6 +331,27 @@ module.exports = (app) => {
   });
 
   app.delete('/api/fotos/:id', interno, async (req) => db.tx((c) => excluirFoto(c, req.user, v.id(req.params.id))));
+
+  // ---------- Fotos já tiradas com o nome do endereço no carimbo: o escritório ajusta (o navegador tira a linha e envia a foto nova) ----------
+  // Candidatas: têm carimbo (local_texto) e não foram marcadas sem nome. Filtro opcional por projeto.
+  app.get('/api/fotos-ajuste/pendentes', interno, async (req) => {
+    if (!pode(req.user, 'projetos', 'editar')) throw new HttpError(403, 'Seu perfil não pode ajustar fotos');
+    const cli = req.query.cliente ? v.id(req.query.cliente, 'Projeto') : null;
+    return db.many(
+      `SELECT ev.id, ev.mime FROM evidencias ev JOIN tarefas t ON t.id = ev.tarefa_id JOIN enderecos e ON e.id = t.endereco_id JOIN contratos ct ON ct.id = e.contrato_id
+        WHERE ev.local_texto IS NOT NULL AND ev.carimbo_nome IS NOT false AND ($1::bigint IS NULL OR ct.cliente_id = $1) ORDER BY ev.id`, [cli]);
+  });
+  app.put('/api/fotos/:id/sem-nome', { limit: 12 * 1024 * 1024 }, interno, async (req) => {
+    if (!pode(req.user, 'projetos', 'editar')) throw new HttpError(403, 'Seu perfil não pode ajustar fotos');
+    const id = v.id(req.params.id);
+    const b = req.body || {};
+    const buf = Buffer.from(String(b.base64 || ''), 'base64');
+    if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Imagem inválida');
+    if (buf.length > MAX_FOTO) throw new HttpError(413, 'Foto grande demais');
+    const r = await db.one(`UPDATE evidencias SET conteudo = $1, tamanho = $2, mime = 'image/jpeg', carimbo_nome = false, ajustada_em = now()
+                             WHERE id = $3 AND local_texto IS NOT NULL AND carimbo_nome IS NOT false RETURNING id`, [buf, buf.length, id]);
+    return { ok: true, ajustada: !!r };
+  });
 
   app.get('/api/fotos/:id', interno, async (req, res) => {
     const f = await db.one(`SELECT tarefa_id, mime, conteudo FROM evidencias WHERE id = $1`, [v.id(req.params.id)]);
