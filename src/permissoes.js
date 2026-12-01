@@ -126,6 +126,7 @@ const ROTAS = [
   ['POST', P('/api/tarefas/[^/]+/assinatura'), 'projetos:editar'],
   ['*', P('/api/fotos-ajuste(/.*)?'), { any: ['projetos:editar'] }],
   ['PUT', P('/api/fotos/[^/]+/sem-nome'), { any: ['projetos:editar'] }],
+  ['PUT', P('/api/fotos/[^/]+/carimbar'), { any: ['projetos:editar'] }],
   ['*', P('/api/(tarefas|fotos)(/.*)?'), { any: ['minhas', 'projetos', 'delegadas', 'app'] }],
   ['GET', P('/api/carteira'), { any: ['rota:ver', 'projetos:ver', 'clientes:ver'] }],
   ['*', P('/api/rota(/.*)?'), 'rota'],

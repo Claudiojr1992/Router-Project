@@ -11,6 +11,7 @@
 <script src="/js/shell.js"></script>
 <script src="/js/planilha.js"></script>
 <script src="/js/zip.js"></script>
+<script src="/js/carimbo.js"></script>
 </head>
 <body>
 <script>
@@ -206,7 +207,7 @@ function render() {
           ${pessoas.filter((p) => p.ativo).map((p) => `<option value="${p.id}" ${String(p.id) === filtro.resp ? 'selected' : ''}>${RP.esc(p.nome)}</option>`).join('')}</select>
         <span class="spacer"></span><span class="muted">${ends.length} endereço(s)</span>
         ${ends.some((e) => e.tarefas.some((t) => t.fotos)) ? `<button type="button" class="btn sm" id="evall" title="Fotos e relatórios dos endereços filtrados, uma pasta por endereço">${ICO_ZIP} Baixar evidências (.zip)</button>` : ''}
-        ${Shell.pode('projetos', 'editar') && ends.some((e) => e.tarefas.some((t) => t.fotos)) ? '<button type="button" class="btn sm" id="semnome" title="Tira a linha com o nome do endereço do carimbo das fotos já tiradas neste projeto">Tirar nome das fotos</button>' : ''}
+        ${Shell.pode('projetos', 'editar') && ends.some((e) => e.tarefas.some((t) => t.fotos)) ? '<button type="button" class="btn sm" id="semnome" title="Tira a linha com o nome do endereço do carimbo das fotos já tiradas neste projeto">Tirar nome das fotos</button><button type="button" class="btn sm" id="carimbar" title="Carimba as fotos que foram tiradas com o carimbo desligado, com a data, a hora e o GPS gravados em cada foto">Carimbar fotos sem carimbo</button>' : ''}
       </header>
       <div class="scroll" style="max-height:calc(100vh - 330px)">
         <div class="matrix" style="grid-template-columns:${cols};min-width:${590 + (temExtras ? 200 : 0) + proj.atividades.length * 150}px">
@@ -238,6 +239,7 @@ function render() {
   RP.$$('[data-ev]', S.content).forEach((b) => (b.onclick = () => baixarEvidencias([+b.dataset.ev], b)));
   RP.$$('[data-rc]', S.content).forEach((b) => (b.onclick = () => relatorioCompilado(+b.dataset.rc, b)));
   RP.$('#semnome')?.addEventListener('click', (ev) => fotosSemNome(proj.contrato.cliente_id, ev.currentTarget));
+  RP.$('#carimbar')?.addEventListener('click', (ev) => carimbarSemCarimbo(proj.contrato.cliente_id, ev.currentTarget));
   RP.$('#evall')?.addEventListener('click', (ev) => {
     const ids = ends.filter((e) => e.tarefas.some((t) => t.fotos)).map((e) => e.id);
     if (!ids.length) return RP.toast('Nenhum endereço com fotos nestes filtros');
@@ -369,6 +371,39 @@ async function fotosSemNome(cliente, botao) {
   }
   botao.disabled = false; botao.textContent = txt;
   RP.toast(`${ok} foto(s) ajustada(s)${falha ? ` · ${falha} com falha (tente de novo)` : ''}`);
+}
+
+// ---------- Carimbar as fotos tiradas com o carimbo desligado ----------
+// Usa só o que foi gravado com a foto: data e hora em que foi tirada, GPS, altitude e precisão; o endereço é o do cadastro
+// (o mesmo que o app usa quando não consegue achar o endereço pelo GPS). Mini mapa quando há GPS.
+async function carimbarSemCarimbo(cliente, botao) {
+  let lista;
+  try { lista = await RP.api(`/fotos-ajuste/sem-carimbo?cliente=${cliente}`); } catch (e) { return RP.toast(e.message); }
+  if (!lista.length) return RP.toast('Todas as fotos deste projeto já têm carimbo');
+  if (!confirm(`Carimbar ${lista.length} foto(s) sem carimbo deste projeto?\n\nCada foto recebe a data e a hora em que foi tirada, o endereço do cadastro e, quando tem, o GPS e o mini mapa. A foto é substituída e não dá para desfazer.`)) return;
+  const txt = botao.textContent; botao.disabled = true;
+  let ok = 0, falha = 0;
+  for (const [i, f] of lista.entries()) {
+    botao.textContent = `Carimbando ${i + 1} de ${lista.length}…`;
+    try {
+      const r = await fetch(`/api/fotos/${f.id}?ajuste=${Date.now()}`, { credentials: 'same-origin', cache: 'no-store' });
+      if (!r.ok) throw new Error();
+      const bmp = await createImageBitmap(await r.blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height;
+      const g = c.getContext('2d'); g.drawImage(bmp, 0, 0);
+      const pos = f.lat != null && f.lon != null ? { lat: +f.lat, lon: +f.lon, altitude: f.altitude != null ? +f.altitude : null, precisao: f.precisao != null ? +f.precisao : null } : null;
+      const local = [[f.logradouro, f.bairro].filter(Boolean).join(' - '), `${f.municipio} - ${f.uf}`, f.cep, 'Brasil'].filter(Boolean).join(', ');
+      const mapa = pos ? await Carimbo.miniMapa(pos) : null;
+      Carimbo.carimbar(g, c.width, c.height, { quando: new Date(f.tirada_em || f.criado_em), local, pos, mapa, unidade: null });
+      const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9));
+      const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+      await RP.api(`/fotos/${f.id}/carimbar`, { method: 'PUT', body: { base64: b64, local_texto: local } });
+      ok++;
+    } catch (_) { falha++; }
+  }
+  botao.disabled = false; botao.textContent = txt;
+  RP.toast(`${ok} foto(s) carimbada(s)${falha ? ` · ${falha} com falha (tente de novo)` : ''}`);
+  if (ok) render();
 }
 
 async function baixarEvidencias(ids, botao, tarefa = null) {

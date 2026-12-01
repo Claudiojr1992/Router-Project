@@ -353,6 +353,29 @@ module.exports = (app) => {
     return { ok: true, ajustada: !!r };
   });
 
+  // Fotos tiradas com o carimbo desligado: o escritório carimba no navegador com os dados gravados na própria foto
+  // (data e hora da foto, GPS, altitude, precisão; endereço do cadastro) e a foto é substituída.
+  app.get('/api/fotos-ajuste/sem-carimbo', interno, async (req) => {
+    if (!pode(req.user, 'projetos', 'editar')) throw new HttpError(403, 'Seu perfil não pode ajustar fotos');
+    const cli = req.query.cliente ? v.id(req.query.cliente, 'Projeto') : null;
+    return db.many(
+      `SELECT ev.id, ev.tirada_em, ev.criado_em, ev.lat, ev.lon, ev.altitude, ev.precisao, e.nome AS endereco, e.logradouro, e.bairro, e.municipio, e.uf, e.cep
+         FROM evidencias ev JOIN tarefas t ON t.id = ev.tarefa_id JOIN enderecos e ON e.id = t.endereco_id JOIN contratos ct ON ct.id = e.contrato_id
+        WHERE ev.local_texto IS NULL AND ($1::bigint IS NULL OR ct.cliente_id = $1) ORDER BY ev.tirada_em, ev.id`, [cli]);
+  });
+  app.put('/api/fotos/:id/carimbar', { limit: 12 * 1024 * 1024 }, interno, async (req) => {
+    if (!pode(req.user, 'projetos', 'editar')) throw new HttpError(403, 'Seu perfil não pode ajustar fotos');
+    const id = v.id(req.params.id);
+    const b = req.body || {};
+    const buf = Buffer.from(String(b.base64 || ''), 'base64');
+    if (!buf.length || buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'Imagem inválida');
+    if (buf.length > MAX_FOTO) throw new HttpError(413, 'Foto grande demais');
+    const local = v.str(b.local_texto, 'o local', { max: 300 });
+    const r = await db.one(`UPDATE evidencias SET conteudo = $1, tamanho = $2, mime = 'image/jpeg', local_texto = $3, carimbo_nome = false, ajustada_em = now()
+                             WHERE id = $4 AND local_texto IS NULL RETURNING id`, [buf, buf.length, local, id]);
+    return { ok: true, carimbada: !!r };
+  });
+
   app.get('/api/fotos/:id', interno, async (req, res) => {
     const f = await db.one(`SELECT tarefa_id, mime, conteudo FROM evidencias WHERE id = $1`, [v.id(req.params.id)]);
     if (!f) throw new HttpError(404, 'Foto não encontrada');
