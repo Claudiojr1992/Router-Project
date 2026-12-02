@@ -197,10 +197,16 @@ module.exports = (app) => {
         WHERE t.responsavel_id = $1 ORDER BY t.status = 'concluida', t.prevista_inicio NULLS LAST, e.nome LIMIT 500`, [req.user.pessoa_id]);
   });
 
-  app.get('/api/tarefas/:id/eventos', leitura, async (req) => db.many(
-    `SELECT ev.id, ev.tipo, ev.detalhe, ev.criado_em, u.nome AS usuario
-       FROM tarefa_eventos ev LEFT JOIN usuarios u ON u.id = ev.usuario_id
-      WHERE ev.tarefa_id = $1 ORDER BY ev.criado_em DESC LIMIT 200`, [v.id(req.params.id)]));
+  app.get('/api/tarefas/:id/eventos', leitura, async (req) => {
+    const id = v.id(req.params.id);
+    const t = await db.one(`SELECT responsavel_id FROM tarefas WHERE id = $1`, [id]);
+    if (!t) throw new HttpError(404, 'Atividade não encontrada');
+    if (!pode(req.user, 'projetos', 'ver') && !pode(req.user, 'delegadas', 'ver') && t.responsavel_id !== req.user.pessoa_id) throw new HttpError(403, 'Esta atividade não está com você');
+    return db.many(
+      `SELECT ev.id, ev.tipo, ev.detalhe, ev.criado_em, u.nome AS usuario
+         FROM tarefa_eventos ev LEFT JOIN usuarios u ON u.id = ev.usuario_id
+        WHERE ev.tarefa_id = $1 ORDER BY ev.criado_em DESC LIMIT 200`, [id]);
+  });
 
   app.post('/api/tarefas/:id/comentarios', leitura, async (req) => {
     const id = v.id(req.params.id);

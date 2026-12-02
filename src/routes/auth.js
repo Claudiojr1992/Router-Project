@@ -5,7 +5,7 @@ const mail = require('../mail');
 const v = require('../validate');
 const config = require('../config');
 const { HttpError } = require('../http');
-const { COOKIE, loadUser, requer } = require('../auth');
+const { COOKIE, encerrarSessoes, loadUser, requer } = require('../auth');
 
 const PERFIS_SOLICITAVEIS = ['tecnico', 'coordenador', 'supervisor', 'administrativo', 'cliente'];
 const MIN = 60 * 1000;
@@ -92,8 +92,8 @@ module.exports = (app) => {
   });
 
   app.post('/api/auth/confirmar', async (req) => {
-    await limitar(req, 'confirmar', 20, 15);
     const email = v.email(req.body.email);
+    await limitar(req, 'confirmar', 20, 15, 'email:' + email);
     const u = await db.one(`SELECT id, status FROM usuarios WHERE lower(email) = $1`, [email]);
     if (!u || u.status !== 'pendente_email') throw new HttpError(400, 'Código expirado. Peça um novo código.');
     await conferirCodigo(u.id, 'confirmar', req.body.codigo);
@@ -116,7 +116,7 @@ module.exports = (app) => {
     const email = v.email(req.body.email);
     await limitar(req, 'login', 10, 10, 'email:' + email);
     const senha = String(req.body.senha || '');
-    const u = await db.one(`SELECT id, nome, email, perfil, status, empresa, senha_hash FROM usuarios WHERE lower(email) = $1`, [email]);
+    const u = await db.one(`SELECT id, nome, email, perfil, status, empresa, senha_hash, COALESCE((to_jsonb(usuarios) ->> 'sessao_v')::int, 0) AS sessao_v FROM usuarios WHERE lower(email) = $1`, [email]);
     const ok = u ? await sec.verifyPassword(senha, u.senha_hash) : await sec.verifyPassword(senha, 'scrypt$16384$8$1$AAAA$AAAA');
     if (!u || !ok) { await registrar('login_falhou', u, req.ip, `Senha incorreta para ${email}`); throw new HttpError(401, 'E-mail ou senha incorretos'); }
     if (u.status === 'pendente_email') throw new HttpError(403, 'Confirme seu e-mail antes de entrar', { status: u.status });
@@ -126,7 +126,7 @@ module.exports = (app) => {
     // senha que não segue a regra atual (ex.: senha de teste): entra, mas precisa trocar antes de usar o sistema
     if (!sec.senhaValida(senha)) await db.query(`UPDATE usuarios SET trocar_senha = true WHERE id = $1`, [u.id]);
     const lembrar = req.body.lembrar === true;
-    const token = sec.signSession({ uid: u.id });
+    const token = sec.signSession({ uid: u.id, v: u.sessao_v });
     res.cookie(COOKIE, token, { maxAge: lembrar ? config.sessionHours * 3600 * 1000 : undefined });
     await db.query(`UPDATE usuarios SET ultimo_acesso = now() WHERE id = $1`, [u.id]);
     await zerar(`login:${req.ip}`, `login:email:${email}`);
@@ -158,8 +158,8 @@ module.exports = (app) => {
   });
 
   app.post('/api/auth/esqueci', async (req) => {
-    await limitar(req, 'esqueci', 5, 15);
     const email = v.email(req.body.email);
+    await limitar(req, 'esqueci', 5, 15, 'email:' + email);
     const u = await db.one(`SELECT id, nome, status FROM usuarios WHERE lower(email) = $1`, [email]);
     if (u && u.status === 'ativo') {
       const codigo = await criarCodigo(u.id, 'reset', 15);
@@ -169,23 +169,28 @@ module.exports = (app) => {
   });
 
   app.post('/api/auth/redefinir', async (req) => {
-    await limitar(req, 'redefinir', 10, 15);
     const email = v.email(req.body.email);
+    await limitar(req, 'redefinir', 10, 15, 'email:' + email);
     if (!sec.senhaValida(req.body.senha)) throw new HttpError(400, 'A senha precisa de 8 caracteres ou mais, com letras e números');
     const u = await db.one(`SELECT id, status FROM usuarios WHERE lower(email) = $1`, [email]);
     if (!u || u.status !== 'ativo') throw new HttpError(400, 'Código expirado. Peça um novo código.');
     await conferirCodigo(u.id, 'reset', req.body.codigo);
     await db.query(`UPDATE usuarios SET senha_hash = $1, trocar_senha = false, atualizado_em = now() WHERE id = $2`, [await sec.hashPassword(req.body.senha), u.id]);
+    await encerrarSessoes(db, u.id); // quem estava logado com a senha antiga sai
+    await registrar('senha_redefinida', { id: u.id, nome: null }, req.ip, 'Senha redefinida pelo código enviado por e-mail');
     return { ok: true };
   });
 
-  app.post('/api/auth/senha', requer(), async (req) => {
+  app.post('/api/auth/senha', requer(), async (req, res) => {
     await limitar(req, 'senha', 10, 15);
     const atual = await db.one(`SELECT senha_hash FROM usuarios WHERE id = $1`, [req.user.id]);
     if (!(await sec.verifyPassword(String(req.body.atual || ''), atual.senha_hash))) throw new HttpError(400, 'Senha atual incorreta');
     if (!sec.senhaValida(req.body.nova)) throw new HttpError(400, 'A nova senha precisa de 8 caracteres ou mais, com letras e números');
     if (String(req.body.nova) === String(req.body.atual)) throw new HttpError(400, 'A nova senha precisa ser diferente da atual');
     await db.query(`UPDATE usuarios SET senha_hash = $1, trocar_senha = false, atualizado_em = now() WHERE id = $2`, [await sec.hashPassword(req.body.nova), req.user.id]);
+    // encerra as sessões dos outros aparelhos e renova a deste
+    const ver = await encerrarSessoes(db, req.user.id);
+    res.cookie(COOKIE, sec.signSession({ uid: req.user.id, v: ver }), { maxAge: req.body.lembrar === false ? undefined : config.sessionHours * 3600 * 1000 });
     return { ok: true };
   });
 };

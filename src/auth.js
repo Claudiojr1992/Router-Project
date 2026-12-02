@@ -7,6 +7,12 @@ const perm = require('./permissoes');
 
 const COOKIE = 'rp_session';
 
+// Invalida as sessões abertas do usuário (troca/redefinição de senha, desativação). Devolve a nova versão.
+async function encerrarSessoes(c, usuarioId) {
+  const r = await c.query(`UPDATE usuarios SET sessao_v = sessao_v + 1 WHERE id = $1 RETURNING sessao_v`, [usuarioId]);
+  return r.rows[0] ? r.rows[0].sessao_v : 0;
+}
+
 // Listas antigas (mantidas para compatibilidade de código; o acesso real vem das permissões do perfil)
 const GESTAO = ['admin', 'coordenador', 'supervisor'];
 const REABRIR = ['admin', 'coordenador', 'supervisor'];
@@ -19,10 +25,13 @@ async function loadUser(req) {
   req.user = null;
   if (!data) return null;
   const u = await one(
-    `SELECT u.id, u.nome, u.email, u.perfil, u.status, u.empresa, u.trocar_senha, p.id AS pessoa_id
+    `SELECT u.id, u.nome, u.email, u.perfil, u.status, u.empresa, u.trocar_senha, p.id AS pessoa_id,
+            COALESCE((to_jsonb(u) ->> 'sessao_v')::int, 0) AS sessao_v
        FROM usuarios u LEFT JOIN pessoas p ON p.usuario_id = u.id
       WHERE u.id = $1`, [data.uid]);
   if (!u || u.status !== 'ativo') return null;
+  // sessão emitida antes de uma troca de senha / desativação: não vale mais
+  if ((data.v || 0) !== u.sessao_v) return null;
   u.perm = await perm.permissoesDe(u.perfil);
   req.user = u;
   const ctx = contexto.atual();
@@ -49,4 +58,4 @@ function requer(...perfis) {
 const pode = (u, modulo, nivel) => perm.pode(u, modulo, nivel);
 const podeAcao = (u, acao) => perm.podeAcao(u, acao);
 
-module.exports = { COOKIE, loadUser, requer, pode, podeAcao, GESTAO, ESCRITORIO, INTERNOS, REABRIR };
+module.exports = { COOKIE, encerrarSessoes, loadUser, requer, pode, podeAcao, GESTAO, ESCRITORIO, INTERNOS, REABRIR };

@@ -43,6 +43,8 @@ module.exports = (app) => {
 
   app.put('/api/perfis/:codigo', logado, async (req) => {
     const codigo = String(req.params.codigo);
+    // quem não é administrador não amplia o próprio perfil
+    if (req.user.perfil !== 'admin' && codigo === req.user.perfil) throw new HttpError(403, 'Você não pode alterar o perfil que você mesmo usa. Peça a um administrador.');
     const atual = await db.one(`SELECT codigo, sistema FROM perfis WHERE codigo = $1`, [codigo]);
     if (!atual) throw new HttpError(404, 'Perfil não encontrado');
     const p = perfilBody(req.body, false);

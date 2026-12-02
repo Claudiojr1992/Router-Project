@@ -39,7 +39,9 @@ function securityHeaders(res, secure) {
   res.setHeader('Referrer-Policy', 'same-origin');
   res.setHeader('Content-Security-Policy', CSP);
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self)');
-  if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  if (secure) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 }
 
 function parseCookies(header) {
@@ -153,6 +155,7 @@ function createApp({ secureCookies = false, publicDir, proxyHops = 1 } = {}) {
 
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
         // Proteção CSRF: exige JSON e, quando o navegador informa Origin, que seja o mesmo host
+        if (req.headers['sec-fetch-site'] === 'cross-site') throw new HttpError(403, 'Origem não permitida');
         const origin = req.headers.origin;
         if (origin) {
           let oh;

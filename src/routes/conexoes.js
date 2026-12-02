@@ -89,8 +89,11 @@ module.exports = (app) => {
     const opcoes = tipo === 'netbox'
       ? { inseguro: !!o.inseguro, status_novo: s(o.status_novo, 20) || 'planned' }
       : { inseguro: !!o.inseguro, auth_corpo: !!o.auth_corpo, grupo: s(o.grupo), template_snmp: s(o.template_snmp), template_agent: s(o.template_agent), template_icmp: s(o.template_icmp), comunidade: s(o.comunidade, 64) };
-    const ex = await db.one(`SELECT token_cifrado FROM integracoes WHERE tipo = $1`, [tipo]);
+    const ex = await db.one(`SELECT url, token_cifrado FROM integracoes WHERE tipo = $1`, [tipo]);
     if (!token && !(ex && ex.token_cifrado)) throw new HttpError(400, 'Informe o token de acesso');
+    // o token salvo só vai para o mesmo servidor: trocou o endereço, informa o token de novo (evita mandar o token para outro lugar)
+    const origem = (x) => { try { return new URL(x).origin.toLowerCase(); } catch (_) { return ''; } };
+    if (!token && ex && ex.url && origem(ex.url) !== origem(url)) throw new HttpError(400, 'O endereço mudou: informe o token de acesso de novo');
     await db.query(
       `INSERT INTO integracoes (tipo, url, token_cifrado, opcoes, atualizado_por, atualizado_em) VALUES ($1,$2,$3,$4,$5,now())
        ON CONFLICT (tipo) DO UPDATE SET url = EXCLUDED.url, token_cifrado = COALESCE(EXCLUDED.token_cifrado, integracoes.token_cifrado),

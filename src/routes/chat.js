@@ -79,11 +79,15 @@ module.exports = (app) => {
 
   app.post('/api/chat/:canal/lido', interno, async (req) => {
     const canal = canalDe(req.params.canal);
+    await conferirCanal(req.user, canal);
     await db.query(`INSERT INTO chat_leituras (usuario_id, canal, lido_em) VALUES ($1,$2,now()) ON CONFLICT (usuario_id, canal) DO UPDATE SET lido_em = now()`, [req.user.id, canal]);
     return { ok: true };
   });
 
   app.post('/api/chat/mensagens/:id/resolver', interno, async (req) => {
+    const msg = await db.one(`SELECT canal FROM mensagens WHERE id = $1 AND tipo <> 'mensagem'`, [v.id(req.params.id)]);
+    if (!msg) throw new HttpError(404, 'Pedido ou ocorrência não encontrado');
+    await conferirCanal(req.user, msg.canal);
     const r = await db.query(`UPDATE mensagens SET resolvido = $1 WHERE id = $2 AND tipo <> 'mensagem'`, [req.body.resolvido !== false, v.id(req.params.id)]);
     if (!r.rowCount) throw new HttpError(404, 'Pedido ou ocorrência não encontrado');
     return { ok: true };

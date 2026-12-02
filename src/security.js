@@ -44,7 +44,7 @@ function signSession(payload) {
 }
 
 function verifySession(token) {
-  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  if (!token || typeof token !== 'string' || token.length > 2048 || !token.includes('.')) return null;
   const [body, sig] = token.split('.');
   const expected = crypto.createHmac('sha256', config.sessionSecret).update(body).digest('base64url');
   const a = Buffer.from(sig || '');

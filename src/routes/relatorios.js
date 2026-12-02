@@ -66,8 +66,8 @@ body{background:var(--bg)} .as{max-width:880px;margin:0 auto;padding:24px 16px 4
 <div class="row" style="justify-content:space-between">${'<span class="logo" style="color:var(--ink)"><span class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#0B3B36" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="18" r="2.2"/><circle cx="19" cy="6" r="2.2"/><path d="M7 17c5 0 3-10 10-10"/></svg></span><span>Rout<b>Project</b></span></span>'}
 <span class="muted" style="font-size:.9rem">${esc(info.empresa || '')}</span></div>
 <div><h1>Relatório para assinatura</h1><p class="muted" style="margin:6px 0 0">${esc(info.atividade)} · ${esc(info.endereco)} · ${esc(info.municipio)}/${esc(info.uf)} · ${esc(info.cliente)}</p></div>
-<iframe src="/assinar/${token}/relatorio.pdf" title="Relatório"></iframe>
-<p style="margin:-6px 0 0"><a href="/assinar/${token}/relatorio.pdf?baixar=1">Baixar o relatório (PDF)</a></p>
+<iframe src="/assinar/${esc(token)}/relatorio.pdf" title="Relatório"></iframe>
+<p style="margin:-6px 0 0"><a href="/assinar/${esc(token)}/relatorio.pdf?baixar=1">Baixar o relatório (PDF)</a></p>
 <div class="card" id="box">${assinado
     ? `<p class="ok" style="margin:0">Relatório assinado por ${esc(info.nome)} em ${new Date(info.assinado_em).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })}.</p><p class="muted" style="margin:6px 0 0">O PDF acima já contém a assinatura.</p>`
     : `<h2 style="font-size:1.3rem;margin-bottom:10px">Assinar</h2>
@@ -95,7 +95,7 @@ document.getElementById('go').onclick=async()=>{const err=document.getElementByI
   const falta=!nome?'Informe o nome completo.':!tem?'Faça a assinatura no quadro.':!document.getElementById('ac').checked?'Confirme que leu o relatório.':'';
   if(falta){err.textContent=falta;err.hidden=false;return}
   const b=document.getElementById('go');b.disabled=true;b.textContent='Assinando…';
-  try{const r=await fetch('/api/assinar/${token}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nome,documento:document.getElementById('d').value,cargo:document.getElementById('c').value,imagem:cv.toDataURL('image/png')})});
+  try{const r=await fetch('/api/assinar/${encodeURIComponent(token)}',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({nome,documento:document.getElementById('d').value,cargo:document.getElementById('c').value,imagem:cv.toDataURL('image/png')})});
     const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.erro||'Não foi possível assinar');location.reload()}
   catch(e){err.textContent=e.message;err.hidden=false;b.disabled=false;b.textContent='Assinar relatório'}};
 </script>`}</body></html>`;
@@ -267,9 +267,9 @@ module.exports = (app) => {
     const r = await db.one(
       `INSERT INTO relatorio_assinaturas (tarefa_id, token_hash, criado_por, expira_em) VALUES ($1, $2, $3, now() + ($4 || ' days')::interval) RETURNING expira_em`,
       [id, hash(token), req.user.id, String(DIAS_LINK)]);
+    // endereço do link: o APP_URL configurado (o cabeçalho Host vem do navegador e pode ser forjado)
     const host = req.headers['x-forwarded-host'] || req.headers.host;
-    const proto = req.headers['x-forwarded-proto'] || (config.appUrl.startsWith('https') ? 'https' : 'http');
-    const base = host ? `${proto}://${host}` : config.appUrl;
+    const base = process.env.APP_URL ? config.appUrl : (host ? `${config.appUrl.startsWith('https') ? 'https' : (req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http')}://${host}` : config.appUrl);
     return { link: `${base}/assinar/${token}`, expira_em: r.expira_em };
   });
 
@@ -298,7 +298,7 @@ module.exports = (app) => {
     if (!m) throw new HttpError(400, 'Faça a assinatura no quadro');
     const img = Buffer.from(m[1], 'base64');
     if (img.length < 200 || img.length > 600 * 1024 || img[0] !== 0x89) throw new HttpError(400, 'Assinatura inválida');
-    const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim().slice(0, 60);
+    const ip = String(req.ip || '').slice(0, 60); // IP visto pelo proxy confiável (o X-Forwarded-For da esquerda pode ser forjado)
     const r = await db.query(
       `UPDATE relatorio_assinaturas SET nome = $1, documento = $2, cargo = $3, imagem = $4, ip = $5, assinado_em = now() WHERE id = $6 AND assinado_em IS NULL`,
       [nome, doc, cargo, img, ip, a.id]);

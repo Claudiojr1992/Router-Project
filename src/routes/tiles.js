@@ -72,7 +72,7 @@ async function tile(z, x, y) {
   return p;
 }
 
-const tipoDe = (b) => (b[0] === 0x89 ? 'image/png' : b[0] === 0xff ? 'image/jpeg' : b.slice(0, 4).toString() === 'RIFF' ? 'image/webp' : b[0] === 0x3c ? 'image/svg+xml' : 'image/png');
+const tipoDe = (b) => (b[0] === 0x89 ? 'image/png' : b[0] === 0xff ? 'image/jpeg' : b.slice(0, 4).toString() === 'RIFF' ? 'image/webp' : 'image/png'); // nunca SVG: poderia levar script para a origem do app
 
 module.exports = (app) => {
   app.get('/tiles/:z/:x/:y', async (req, res) => {
