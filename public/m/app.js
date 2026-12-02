@@ -3,7 +3,7 @@
 // e as fotos ficam guardadas até a conexão voltar. A sincronização envia fotos primeiro, depois as ações.
 (() => {
   'use strict';
-  const VERSAO = '1.9.0';
+  const VERSAO = '1.9.1';
   const ST = { a_fazer: 'A fazer', em_andamento: 'Em andamento', aguardando: 'Aguardando', concluida: 'Concluída' };
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -71,6 +71,7 @@
   let erros = [];
   let syncing = false;
   let filtro = 'abertas';
+  let projSel = (() => { try { return localStorage.getItem('rp-m-proj') || ''; } catch (_) { return ''; } })(); // '' = todos os projetos
   let busca = ''; // pesquisa da tela Atividades
   const norm = (x) => String(x ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   // nota da pesquisa: 2 = frase inteira (ex.: "anexo 2" em "ANEXO 2 - 1 ANDAR"), 1 = todas as palavras, 0 = não casa.
@@ -290,9 +291,12 @@
   const barraAvanco = (a) => a ? `<div class="avm"><div class="bar"><i style="width:${a.pc}%"></i></div><span><b>${a.pc}%</b> · ${a.feitas} de ${a.total} atividades</span></div>` : '';
 
   function telaHoje() {
-    const ts = B.tarefas;
+    // projetos do técnico (cada um com as suas atividades); escolha guardada no aparelho
+    const projs = [...new Map(B.tarefas.map((t) => [String(t.cliente_id), t.cliente])).entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'));
+    if (projSel && !projs.some(([id]) => id === projSel)) projSel = '';
+    const ts = projSel ? B.tarefas.filter((t) => String(t.cliente_id) === projSel) : B.tarefas;
     const abertas = ts.filter((t) => t.status !== 'concluida');
-    const vis = filtro === 'abertas' ? abertas : ts.filter((t) => t.status === 'concluida');
+    const vis = (filtro === 'abertas' ? abertas : ts.filter((t) => t.status === 'concluida')).slice().sort((x, y) => String(x.cliente).localeCompare(String(y.cliente), 'pt-BR'));
     const grupos = new Map();
     for (const t of vis) { if (!grupos.has(t.endereco_id)) grupos.set(t.endereco_id, []); grupos.get(t.endereco_id).push(t); }
     const nome = (B.usuario.nome || '').split(' ')[0];
@@ -305,6 +309,7 @@
           <div class="kpi"><b>${ts.filter((t) => t.status === 'em_andamento' || t.status === 'aguardando').length}</b><span>Em andamento</span></div>
           <div class="kpi"><b>${ts.filter((t) => t.status === 'concluida').length}</b><span>Concluídas (7 dias)</span></div>
         </div>
+        ${projs.length > 1 ? `<div class="projs" role="group" aria-label="Projeto"><button type="button" data-proj="" aria-pressed="${!projSel}">Todos <small>${B.tarefas.filter((t) => t.status !== 'concluida').length}</small></button>${projs.map(([id, nm]) => `<button type="button" data-proj="${esc(id)}" aria-pressed="${projSel === id}">${esc(nm)} <small>${B.tarefas.filter((t) => String(t.cliente_id) === id && t.status !== 'concluida').length}</small></button>`).join('')}</div>` : ''}
         <div class="seg" role="group" aria-label="Filtro"><button aria-pressed="${filtro === 'abertas'}" data-f="abertas">Em aberto</button><button aria-pressed="${filtro === 'feitas'}" data-f="feitas">Concluídas</button></div>
         <div class="busca"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
           <input class="in" type="search" id="busca" placeholder="Pesquisar endereço, código, cidade ou atividade" aria-label="Pesquisar atividades" value="${esc(busca)}" autocomplete="off" enterkeyhint="search"></div>
@@ -312,12 +317,14 @@
         ${bannerInstalar()}
         ${erros.length ? `<a class="errbox" href="#/sync" style="text-decoration:none;color:inherit">${erros.length} item(ns) não foram aceitos pelo servidor. Toque para revisar.</a>` : ''}
         ${!B.usuario.pessoa_id ? '<div class="warnbox">Seu usuário ainda não está ligado a um técnico. Peça ao administrador.</div>' : ''}
-        ${grupos.size ? [...grupos.values()].map((g) => { const e = g[0]; const txt = [e.endereco, e.codigo, e.municipio, e.uf, e.cliente, e.logradouro, e.bairro, ...g.map((t) => t.atividade)].join(' '); return `<a class="card end" href="#/e/${e.endereco_id}" data-busca="${esc(txt)}">
+        ${grupos.size ? [...grupos.values()].map((g, i, arr) => { const e = g[0]; const cab = !projSel && projs.length > 1 && (i === 0 || arr[i - 1][0].cliente_id !== e.cliente_id) ? `<h3 class="projh">${esc(e.cliente)}</h3>` : ''; return cab + (() => { const txt = [e.endereco, e.codigo, e.municipio, e.uf, e.cliente, e.logradouro, e.bairro, ...g.map((t) => t.atividade)].join(' '); return `<a class="card end" href="#/e/${e.endereco_id}" data-busca="${esc(txt)}">
             <h2>${esc(e.endereco)}</h2><div class="meta">${esc(e.municipio)}/${esc(e.uf)} · ${e.cameras} câmeras · ${esc(e.cliente)}</div>${barraAvanco(avancoEnd(e))}
-            <div class="acts">${g.map((t) => `<div class="act"><span class="n">${esc(t.atividade)}</span><span class="pill ${t.status}"><i></i>${ST[t.status]}</span></div>`).join('')}</div></a>`; }).join('')
+            <div class="acts">${g.map((t) => `<div class="act"><span class="n">${esc(t.atividade)}</span><span class="pill ${t.status}"><i></i>${ST[t.status]}</span></div>`).join('')}</div></a>`; })(); }).join('')
           : `<div class="empty">${filtro === 'abertas' ? 'Nenhuma atividade com você agora.<br>Puxe novidades em Sincronizar.' : 'Nada concluído nos últimos 7 dias.'}</div>`}`,
     });
     $$('[data-f]').forEach((b) => (b.onclick = () => { filtro = b.dataset.f; telaHoje(); }));
+    { const on = $('.projs [aria-pressed="true"]'); if (on && on.parentNode) on.parentNode.scrollLeft = on.offsetLeft - 8; } // projeto escolhido sempre visível
+    $$('[data-proj]').forEach((b) => (b.onclick = () => { projSel = b.dataset.proj; try { localStorage.setItem('rp-m-proj', projSel); } catch (_) { /* sem armazenamento */ } telaHoje(); }));
     const filtrar = () => {
       let n = 0;
       n = filtrarLista($$('[data-busca]'), 'busca', busca);

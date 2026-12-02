@@ -166,8 +166,8 @@ module.exports = (app) => {
          JOIN enderecos e ON e.id = t.endereco_id
          JOIN contratos ct ON ct.id = e.contrato_id JOIN clientes cl ON cl.id = ct.cliente_id
         WHERE t.responsavel_id = $1 AND (t.status <> 'concluida' OR t.atualizado_em > now() - interval '7 days')
-        ORDER BY t.prevista_inicio NULLS LAST, e.uf, e.municipio, a.ordem
-        LIMIT 400`, [u.pessoa_id]);
+        ORDER BY cl.nome, t.prevista_inicio NULLS LAST, e.uf, e.municipio, a.ordem
+        LIMIT 5000`, [u.pessoa_id]); // sem corte baixo: com 400 um projeto grande escondia as atividades dos outros
     const ids = tarefas.map((t) => t.id);
     const ckIds = [...new Set(tarefas.map((t) => t.checklist_id).filter(Boolean))];
     const [ckRows, itens, resp, fotos] = await Promise.all([
