@@ -797,7 +797,18 @@ const contratoBody = (el) => ({ numero: val(el, 'c-num'), tipo: val(el, 'c-tipo'
   valor_endereco: dinheiro(val(el, 'c-ve')), regra_cobranca: val(el, 'c-reg'), exige_patrimonio: RP.$('#c-pat', el).checked,
   analista: val(el, 'c-ana'), elaborador: val(el, 'c-ela') });
 
-const blocoPadrao = `<label class="check" style="margin-top:14px"><input type="checkbox" id="c-pad" checked><span><b>Já incluir as atividades padrão</b><br><span class="muted">Coordenação, infra, instalação, configuração, validação e handover. Dá para ajustar depois.</span></span></label>`;
+// Atividades do projeto: cada projeto tem as suas. Escolhe-se de onde vêm (lista básica, cópia de outro projeto ou nenhuma)
+const blocoPadrao = `<div class="field" style="margin-top:14px"><label for="c-orig"><b>Atividades deste projeto</b></label>
+  <select class="input" id="c-orig"><option value="base">Lista básica (coordenação, infra, instalação, configuração, validação, handover)</option><option value="nenhuma">Começar sem atividades (cadastro as deste projeto depois)</option></select>
+  <div class="muted" style="font-size:.82rem;margin-top:4px">Cada projeto tem as próprias atividades: mudar aqui não altera os outros projetos. Dá para ajustar depois em Atividades.</div></div>`;
+// completa a lista com "Copiar do projeto …" (atividades já cadastradas em outros projetos)
+async function origensAtividades(el) {
+  const sel = RP.$('#c-orig', el); if (!sel) return;
+  try {
+    const os = (await RP.api('/atividades/origens')).filter((o) => o.atividades.some((a) => !a.extra));
+    sel.insertAdjacentHTML('beforeend', os.map((o) => `<option value="${o.contrato_id}">Copiar de: ${RP.esc(o.cliente)}${o.numero && o.numero !== 'Contrato principal' ? ' · ' + RP.esc(o.numero) : ''} (${o.atividades.filter((a) => !a.extra).length} atividades)</option>`).join(''));
+  } catch (_) { /* sem permissão: fica a lista básica ou nenhuma */ }
+}
 const blocoItens = `<h3 style="font-size:1.15rem;margin:20px 0 4px">Itens e preços</h3>
     <p class="muted" style="margin:0 0 10px;font-size:.9rem">O que será instalado nos endereços (câmera, servidor, switch…), o valor de cada um e se tem patrimônio. Em cada endereço você informa as quantidades, à mão ou pela planilha. Ao concluir o endereço, o valor dele fica pronto para a medição.</p>
     <div class="prbox"></div><button class="btn sm pradd" type="button">+ Item</button>`;
@@ -808,7 +819,7 @@ function contrato(c) {
     onSave: async (el) => {
       const body = contratoBody(el);
       body.empresa_id = await empresaDoForm(el);
-      if (!c) { body.itens = lerPrecos(el); body.atividades_padrao = RP.$('#c-pad', el).checked; }
+      if (!c) { body.itens = lerPrecos(el); body.atividades_origem = RP.$('#c-orig', el).value; }
       if (c) { body.status = val(el, 'c-st'); await RP.api('/contratos/' + c.id, { method: 'PUT', body }); }
       else { const n = await RP.api(`/clientes/${cli.id}/contratos`, { method: 'POST', body }); contratoSel = n.id; }
       RP.toast('Contrato salvo'); abrir(cli.id);
@@ -816,7 +827,7 @@ function contrato(c) {
   });
   ligarEmpresa(d.el);
   RP.$('#c-hist', d.el)?.addEventListener('click', () => RPH.abrir(`Histórico · contrato ${c.numero}`, `/contratos/${c.id}/historico`));
-  if (!c) { const salvo = itensCt; itensCt = []; editorPrecos(d.el, ITENS_PADRAO); itensCt = salvo; d.el.classList.add('wide'); }
+  if (!c) { const salvo = itensCt; itensCt = []; editorPrecos(d.el, ITENS_PADRAO); itensCt = salvo; d.el.classList.add('wide'); origensAtividades(d.el); }
 }
 
 function dadosCampos(x) {
@@ -851,7 +862,7 @@ function novoCliente() {
     onSave: async (el) => {
       const body = contratoBody(el);
       body.itens = lerPrecos(el);
-      body.atividades_padrao = RP.$('#c-pad', el).checked;
+      body.atividades_origem = RP.$('#c-orig', el).value;
       body.empresa_id = await empresaDoForm(el);
       if (!String(body.numero || '').trim()) body.numero = 'Contrato principal';
       const c = await RP.api('/clientes', { method: 'POST', body: dadosBody(el) });
@@ -866,6 +877,7 @@ function novoCliente() {
   editorPrecos(d.el, ITENS_PADRAO);
   d.el.classList.add('wide');
   ligarEmpresa(d.el);
+  origensAtividades(d.el);
 }
 </script>
 </body>

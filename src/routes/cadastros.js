@@ -152,17 +152,28 @@ async function conferirPredecessora(c, contratoId, atividadeId, predId) {
   }
 }
 
-// Copia as atividades padrão para um contrato (do contrato que mais tem atividades, ou a lista base) e cria as tarefas
-async function copiarPadrao(c, contrato) {
-  const origem = (await c.query(`SELECT contrato_id FROM atividades WHERE ativo AND contrato_id <> $1 GROUP BY contrato_id ORDER BY count(*) DESC, contrato_id LIMIT 1`, [contrato])).rows[0];
-  if (origem) {
+// Atividades de um contrato: cada projeto tem as suas. Ao criar, escolhe-se de onde vêm:
+//   'base'  = lista básica (coordenação, infra, instalação, configuração, validação, handover)
+//   'nenhuma' = começa vazio
+//   <id do contrato> = copia as atividades daquele projeto/contrato (só as escolhidas, se 'ids' vier)
+// Atividade com o mesmo nome que já existe no contrato não é duplicada. Cria as tarefas nos endereços.
+async function copiarPadrao(c, contrato, origem = 'base', ids = null) {
+  if (origem === 'nenhuma') return 0;
+  const antes = (await c.query(`SELECT count(*)::int AS n FROM atividades WHERE contrato_id = $1`, [contrato])).rows[0].n;
+  if (origem !== 'base') {
+    const de = v.id(origem, 'Projeto de origem');
+    if (+de === +contrato) throw new HttpError(400, 'Escolha outro projeto para copiar');
+    const so = Array.isArray(ids) && ids.length ? ids.map((x) => v.id(x, 'Atividade')) : null;
     await c.query(`INSERT INTO atividades (contrato_id, nome, curto, etapa, funcao, tempo_modo, tempo_qtd, tempo_unidade, min_por_camera, faixas, conta_rota, checklist_id, evidencia, ordem, tempo_impacto, extra)
-                   SELECT $1, nome, curto, etapa, funcao, tempo_modo, tempo_qtd, tempo_unidade, min_por_camera, faixas, conta_rota, checklist_id, evidencia, ordem, tempo_impacto, extra
-                     FROM atividades WHERE contrato_id = $2 AND ativo ORDER BY ordem`, [contrato, origem.contrato_id]);
+                   SELECT $1, o.nome, o.curto, o.etapa, o.funcao, o.tempo_modo, o.tempo_qtd, o.tempo_unidade, o.min_por_camera, o.faixas, o.conta_rota, o.checklist_id, o.evidencia,
+                          (SELECT COALESCE(max(ordem), 0) FROM atividades WHERE contrato_id = $1) + o.ordem, o.tempo_impacto, o.extra
+                     FROM atividades o WHERE o.contrato_id = $2 AND o.ativo AND ($3::bigint[] IS NULL OR o.id = ANY($3::bigint[]))
+                      AND NOT EXISTS (SELECT 1 FROM atividades x WHERE x.contrato_id = $1 AND x.ativo AND lower(x.nome) = lower(o.nome))
+                    ORDER BY o.ordem`, [contrato, de, so]);
     await c.query(`UPDATE atividades n SET predecessora_id = np.id
                      FROM atividades o JOIN atividades op ON op.id = o.predecessora_id
                      JOIN atividades np ON np.contrato_id = $1 AND np.nome = op.nome AND np.ativo
-                    WHERE o.contrato_id = $2 AND o.ativo AND n.contrato_id = $1 AND n.nome = o.nome`, [contrato, origem.contrato_id]);
+                    WHERE o.contrato_id = $2 AND o.ativo AND n.contrato_id = $1 AND n.nome = o.nome AND n.predecessora_id IS NULL`, [contrato, de]);
   } else {
     const base = [['Coordenação e contato', 'Coordenação', 'Planejamento', 'Coordenador', 'fixo', 1, 'dia', false],
       ['Infraestrutura e cabos', 'Infra', 'Campo', 'Técnico de campo', 'fixo', 1, 'dia', true],
@@ -171,12 +182,14 @@ async function copiarPadrao(c, contrato) {
       ['Validação das imagens', 'Validação', 'Validação', 'Técnico de campo', 'fixo', 2, 'hora', true],
       ['Relatório de entrega e handover', 'Handover', 'Entrega', 'Administrativo', 'fixo', 1, 'dia', false]];
     for (const [i, a] of base.entries()) {
-      await c.query(`INSERT INTO atividades (contrato_id, nome, curto, etapa, funcao, tempo_modo, tempo_qtd, tempo_unidade, conta_rota, ordem) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [contrato, ...a, i + 1]);
+      await c.query(`INSERT INTO atividades (contrato_id, nome, curto, etapa, funcao, tempo_modo, tempo_qtd, tempo_unidade, conta_rota, ordem)
+                     SELECT $1,$2,$3,$4,$5,$6,$7,$8,$9,$10 WHERE NOT EXISTS (SELECT 1 FROM atividades x WHERE x.contrato_id = $1 AND x.ativo AND lower(x.nome) = lower($2))`,
+        [contrato, ...a, antes + i + 1]);
     }
   }
   await c.query(`INSERT INTO tarefas (endereco_id, atividade_id) SELECT e.id, a.id FROM enderecos e JOIN atividades a ON a.contrato_id = e.contrato_id
                  WHERE e.contrato_id = $1 AND a.ativo AND NOT a.extra ON CONFLICT DO NOTHING`, [contrato]);
+  return (await c.query(`SELECT count(*)::int AS n FROM atividades WHERE contrato_id = $1`, [contrato])).rows[0].n - antes;
 }
 
 // Preço, se é faturável e se controla patrimônio, por nome do item (vindos da tela do contrato)
@@ -293,7 +306,9 @@ module.exports = (app) => {
     const itens = validarItens(req.body.itens) || [];
     for (const it of itens) await garantirItem(c, ct.id, it.nome);
     await gravarPrecos(c, ct.id, req.body.itens);
-    if (req.body.atividades_padrao !== false) await copiarPadrao(c, ct.id); // um passo a menos: já nasce com as atividades
+    // atividades próprias do projeto: lista básica, cópia de outro projeto ou nenhuma (padrão: lista básica)
+    const origem = req.body.atividades_origem != null ? String(req.body.atividades_origem) : req.body.atividades_padrao === false ? 'nenhuma' : 'base';
+    await copiarPadrao(c, ct.id, origem);
     await gravarPessoasRelatorio(c, ct.id, req.body);
     return ct;
   }));
@@ -616,14 +631,28 @@ module.exports = (app) => {
     return a;
   }));
 
-  // Copia as atividades padrão para um contrato sem atividades
+  // Lista básica para um contrato sem atividades
   app.post('/api/contratos/:id/atividades/padrao', gestao, async (req) => db.tx(async (c) => {
     const contrato = v.id(req.params.id);
     const tem = (await c.query(`SELECT count(*)::int AS n FROM atividades WHERE contrato_id = $1 AND ativo`, [contrato])).rows[0].n;
     if (tem) throw new HttpError(400, 'Este contrato já tem atividades');
-    await copiarPadrao(c, contrato);
+    await copiarPadrao(c, contrato, 'base');
     return { ok: true };
   }));
+
+  // Traz atividades de outro projeto (todas ou as escolhidas); as que já existem com o mesmo nome ficam como estão
+  app.post('/api/contratos/:id/atividades/copiar', gestao, async (req) => db.tx(async (c) => {
+    const contrato = v.id(req.params.id);
+    const n = await copiarPadrao(c, contrato, v.id(req.body.origem, 'Projeto de origem'), req.body.ids);
+    return { ok: true, copiadas: n };
+  }));
+
+  // Projetos/contratos com as suas atividades, para escolher de onde copiar
+  app.get('/api/atividades/origens', leitura, async () => db.many(
+    `SELECT ct.id AS contrato_id, ct.numero, cl.id AS cliente_id, cl.nome AS cliente,
+            COALESCE(json_agg(json_build_object('id', a.id, 'nome', a.nome, 'extra', a.extra) ORDER BY a.ordem) FILTER (WHERE a.id IS NOT NULL), '[]') AS atividades
+       FROM contratos ct JOIN clientes cl ON cl.id = ct.cliente_id LEFT JOIN atividades a ON a.contrato_id = ct.id AND a.ativo
+      GROUP BY ct.id, cl.id ORDER BY cl.nome, ct.id`));
 
   // Preparação do projeto (guia na tela do cliente): o que já está pronto em cada contrato
   app.get('/api/contratos/:id/preparacao', leitura, async (req) => db.one(

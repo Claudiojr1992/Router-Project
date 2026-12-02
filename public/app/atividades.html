@@ -52,14 +52,15 @@ function render() {
       <header class="toolbar">
         <select class="input" id="cl" aria-label="Cliente" style="max-width:260px">${clientes.map((c) => `<option value="${c.id}" ${c.id === cli.id ? 'selected' : ''}>${RP.esc(c.nome)}</option>`).join('')}</select>
         <select class="input" id="ct" aria-label="Contrato" ${cli.contratos.length ? '' : 'hidden'}>${cli.contratos.map((c) => `<option value="${c.id}" ${c.id === contratoSel ? 'selected' : ''}>${RP.esc(c.numero)} · ${c.enderecos} endereços</option>`).join('')}</select>
-        <span class="spacer"></span>${gestor && contratoSel ? '<button class="btn sm" id="nx" title="Atividade que só entra no endereço quando precisar (ex.: escavação, poste)">+ Atividade extra</button><button class="btn sm primary" id="na">+ Nova atividade</button>' : ''}
+        <span class="spacer"></span>${gestor && contratoSel ? '<button class="btn sm" id="rm" hidden>Remover selecionadas</button><button class="btn sm" id="cp" title="Traz atividades já cadastradas em outro projeto para este">Copiar de outro projeto</button><button class="btn sm" id="nx" title="Atividade que só entra no endereço quando precisar (ex.: escavação, poste)">+ Atividade extra</button><button class="btn sm primary" id="na">+ Nova atividade</button>' : ''}
       </header>
+      ${contratoSel ? `<div class="muted" style="padding:0 16px 10px;font-size:.86rem">Atividades só do projeto <b>${RP.esc(cli.nome)}</b>: incluir, mudar ou remover aqui não altera os outros projetos.</div>` : ''}
       ${!contratoSel ? `<div class="empty"><p style="margin:0 0 12px">Este cliente ainda não tem contrato. Crie o contrato e os endereços em Clientes.</p><a class="btn primary" href="/app/clientes.html?id=${cli.id}&aba=enderecos">Ir para o cliente e criar o contrato</a></div>` : ativs.length ? `<div class="scroll"><table class="tbl">
-        <thead><tr><th>#</th><th>Atividade</th><th>Fase</th><th>Quem executa</th><th>Tempo de execução</th><th>Impacto no tempo</th><th>Depende de</th><th>Checklist</th><th>Andamento</th></tr></thead>
-        <tbody>${ativs.map((a) => `<tr class="${gestor ? 'click' : ''}" data-id="${a.id}"><td>${a.ordem}</td><td><b>${RP.esc(a.nome)}</b>${a.extra ? ' <span class="xtag" title="Não entra em todos os endereços: é incluída no endereço quando aparece a necessidade">Extra</span>' : ''}${a.extra && a.item_nome ? `<div class="muted" style="font-size:.82rem">Fatura ao concluir: ${RP.esc(a.item_nome)}${a.item_valor != null ? ' · ' + brl(a.item_valor) + ' por unidade' : ' · sem preço'}</div>` : ''}${a.evidencia ? `<div class="muted" style="font-size:.82rem">Evidência: ${RP.esc(a.evidencia)}</div>` : ''}</td>
+        <thead><tr>${gestor ? '<th style="width:28px"><input type="checkbox" id="selall" aria-label="Selecionar todas"></th>' : ''}<th>#</th><th>Atividade</th><th>Fase</th><th>Quem executa</th><th>Tempo de execução</th><th>Impacto no tempo</th><th>Depende de</th><th>Checklist</th><th>Andamento</th></tr></thead>
+        <tbody>${ativs.map((a) => `<tr class="${gestor ? 'click' : ''}" data-id="${a.id}">${gestor ? `<td><input type="checkbox" class="sel" value="${a.id}" aria-label="Selecionar ${RP.esc(a.nome)}"></td>` : ''}<td>${a.ordem}</td><td><b>${RP.esc(a.nome)}</b>${a.extra ? ' <span class="xtag" title="Não entra em todos os endereços: é incluída no endereço quando aparece a necessidade">Extra</span>' : ''}${a.extra && a.item_nome ? `<div class="muted" style="font-size:.82rem">Fatura ao concluir: ${RP.esc(a.item_nome)}${a.item_valor != null ? ' · ' + brl(a.item_valor) + ' por unidade' : ' · sem preço'}</div>` : ''}${a.evidencia ? `<div class="muted" style="font-size:.82rem">Evidência: ${RP.esc(a.evidencia)}</div>` : ''}</td>
           <td>${RP.esc(a.etapa || '—')}</td><td>${RP.esc(a.funcao || '—')}</td><td>${RP.esc(tempoTxt(a))}</td><td>${IMPACTO[a.tempo_impacto || (a.conta_rota ? 'soma' : 'nenhum')]}</td><td>${a.predecessora_nome ? '🔒 ' + RP.esc(a.predecessora_nome) : '—'}</td><td>${RP.esc(a.checklist_nome || '—')}</td>
           <td><div class="row" style="gap:6px;flex-wrap:nowrap"><div class="bar" style="width:80px"><i style="width:${a.tarefas ? Math.round(a.concluidas / a.tarefas * 100) : 0}%"></i></div><span class="muted" style="font-size:.82rem">${a.concluidas}/${a.tarefas}</span></div></td></tr>`).join('')}</tbody></table></div>`
-      : `<div class="empty"><p style="margin:0 0 12px">Nenhuma atividade neste contrato ainda.</p>${gestor ? '<button class="btn primary" id="padrao">Usar as atividades padrão</button> <span class="muted" style="margin:0 8px">ou</span> use “+ Nova atividade”.' : ''}</div>`}
+      : `<div class="empty"><p style="margin:0 0 12px">Nenhuma atividade neste contrato ainda.</p>${gestor ? '<button class="btn primary" id="padrao">Usar a lista básica</button> <button class="btn" id="cp2">Copiar de outro projeto</button> <span class="muted" style="margin:0 8px">ou</span> use “+ Nova atividade”.' : ''}</div>`}
     </div>
     <p class="muted" style="font-size:.88rem;margin:0"><b>Impacto no tempo</b>: “Soma” entra nos dias de cada endereço; “Em paralelo” acontece junto (conta só se for maior que a soma); “Sem impacto” não muda o prazo. Ligue “Dias: pelas atividades” no Painel de rotas para usar esse cálculo. <b>Depende de</b>: a atividade só pode ser concluída depois que a predecessora estiver concluída no mesmo endereço. Cada atividade nova vira uma tarefa em todos os endereços do contrato.</p>`;
   RP.$('#cl').onchange = (e) => escolher(+e.target.value);
@@ -68,8 +69,51 @@ function render() {
     try { await RP.api(`/contratos/${contratoSel}/atividades/padrao`, { method: 'POST' }); RP.toast('Atividades padrão incluídas'); await carregar(); } catch (er) { RP.toast(er.message); }
   }));
   RP.$('#na')?.addEventListener('click', () => editar(null));
+  RP.$('#cp')?.addEventListener('click', copiarDeOutro);
+  RP.$('#cp2')?.addEventListener('click', copiarDeOutro);
+  // seleção para remover várias de uma vez
+  const sels = () => RP.$$('.sel:checked', S.content).map((x) => +x.value);
+  const atualizaRm = () => { const n = sels().length; const b = RP.$('#rm'); if (b) { b.hidden = !n; b.textContent = `Remover ${n} selecionada(s)`; } };
+  RP.$$('.sel', S.content).forEach((x) => { x.onclick = (e) => e.stopPropagation(); x.onchange = atualizaRm; });
+  RP.$('#selall')?.addEventListener('change', (e) => { RP.$$('.sel', S.content).forEach((x) => (x.checked = e.target.checked)); atualizaRm(); });
+  RP.$('#rm')?.addEventListener('click', (e) => RP.busy(e.target, async () => {
+    const ids = sels(); if (!ids.length) return;
+    const nomes = ativs.filter((a) => ids.includes(a.id)).map((a) => a.nome);
+    if (!confirm(`Remover ${ids.length} atividade(s) deste projeto?\n\n${nomes.join('\n')}\n\nElas saem da lista e dos endereços deste projeto. Os outros projetos não mudam.`)) return;
+    try { for (const id of ids) await RP.api('/atividades/' + id, { method: 'DELETE' }); RP.toast(`${ids.length} atividade(s) removida(s)`); await carregar(); } catch (er) { RP.toast(er.message); }
+  }));
   RP.$('#nx')?.addEventListener('click', () => editar(null, true));
   if (gestor) RP.$$('tr.click', S.content).forEach((r) => (r.onclick = () => editar(ativs.find((a) => a.id === +r.dataset.id))));
+}
+
+// Copiar atividades de outro projeto (todas ou as escolhidas); as que já existem aqui com o mesmo nome ficam como estão
+async function copiarDeOutro() {
+  let os;
+  try { os = (await RP.api('/atividades/origens')).filter((o) => o.contrato_id !== contratoSel && o.atividades.length); } catch (e) { return RP.toast(e.message); }
+  if (!os.length) return RP.toast('Nenhum outro projeto com atividades para copiar');
+  const jaTem = new Set(ativs.map((a) => a.nome.toLowerCase()));
+  const d = RP.drawer('Copiar atividades de outro projeto', `
+    <div class="field"><label for="cp-o">Projeto de origem</label><select class="input" id="cp-o">${os.map((o) => `<option value="${o.contrato_id}">${RP.esc(o.cliente)}${o.numero && o.numero !== 'Contrato principal' ? ' · ' + RP.esc(o.numero) : ''} (${o.atividades.length})</option>`).join('')}</select></div>
+    <div class="row" style="gap:8px;margin:4px 0 8px"><button type="button" class="btn sm" id="cp-t">Marcar todas</button><button type="button" class="btn sm" id="cp-n">Desmarcar todas</button></div>
+    <div id="cp-l" class="card" style="padding:6px 12px;max-height:50vh;overflow:auto"></div>
+    <p class="muted" style="font-size:.84rem">As atividades copiadas passam a ser deste projeto: mudar uma delas depois não mexe no projeto de origem. Cada uma vira tarefa em todos os endereços deste projeto (as extras só quando incluídas).</p>`, {
+    saveLabel: 'Copiar',
+    onSave: async (el) => {
+      const ids = RP.$$('.cpa:checked', el).map((x) => +x.value);
+      if (!ids.length) throw new Error('Marque ao menos uma atividade');
+      const r = await RP.api(`/contratos/${contratoSel}/atividades/copiar`, { method: 'POST', body: { origem: +RP.$('#cp-o', el).value, ids } });
+      RP.toast(r.copiadas ? `${r.copiadas} atividade(s) copiada(s)` : 'Nada novo: essas atividades já existem neste projeto');
+      await carregar();
+    },
+  });
+  const lista = () => {
+    const o = os.find((x) => x.contrato_id === +RP.$('#cp-o', d.el).value);
+    RP.$('#cp-l', d.el).innerHTML = o.atividades.map((a) => { const tem = jaTem.has(a.nome.toLowerCase());
+      return `<label class="check" style="padding:6px 0"><input type="checkbox" class="cpa" value="${a.id}" ${tem ? 'disabled' : 'checked'}><span>${RP.esc(a.nome)}${a.extra ? ' <span class="xtag">Extra</span>' : ''}${tem ? ' <span class="muted">(já existe aqui)</span>' : ''}</span></label>`; }).join('');
+  };
+  RP.$('#cp-o', d.el).onchange = lista; lista();
+  RP.$('#cp-t', d.el).onclick = () => RP.$$('.cpa:not(:disabled)', d.el).forEach((x) => (x.checked = true));
+  RP.$('#cp-n', d.el).onclick = () => RP.$$('.cpa', d.el).forEach((x) => (x.checked = false));
 }
 
 function editar(a, extra = false) {
